@@ -463,6 +463,7 @@ function submitOrder(body) {
   try {
     MailApp.sendEmail(Session.getEffectiveUser().getEmail(), 'New CV Studio Order ' + orderNo, 'New order ' + orderNo + ' from ' + name + ' - ' + (email || whatsapp) + (txn ? '\nTransaction ID: ' + txn : '\nNo transaction ID given yet.'));
   } catch (e) { Logger.log('owner notification failed: ' + e); }
+  notifyPhone('New CV order', orderNo + ' - template ' + (cleanCell(body.template, 20) || 'n/a'));
   if (email) {
     try {
       const ps = paymentSummaryText();
@@ -837,6 +838,52 @@ function updateStatus(rowIndex, status) {
   audit(orderNumber(rowIndex), 'STATUS', status);
   return { valid: true };
 }
+
+/* ---------------- phone alert (ntfy.sh) ----------------
+   The secret topic name lives ONLY in Script Properties (never in the sheet, never in GitHub).
+   The alert holds an order number and a template name, never a customer name, phone or email. */
+function ntfyTopic() { return PropertiesService.getScriptProperties().getProperty('ntfyTopic') || ''; }
+
+/** Sends one short alert to the owner's phone. Never throws and never blocks an order. */
+function notifyPhone(title, text) {
+  try {
+    const topic = ntfyTopic();
+    if (!/^[A-Za-z0-9_-]{16,64}$/.test(topic)) return false;
+    const res = UrlFetchApp.fetch('https://ntfy.sh/' + topic, {
+      method: 'post',
+      payload: String(text).slice(0, 200),
+      contentType: 'text/plain; charset=utf-8',
+      headers: { Title: String(title).replace(/[^\x20-\x7E]/g, '').slice(0, 60), Tags: 'bell', Priority: '4' },
+      muteHttpExceptions: true
+    });
+    const code = res.getResponseCode();
+    if (code < 200 || code >= 300) { Logger.log('ntfy refused: HTTP ' + code); return false; }
+    return true;
+  } catch (e) { Logger.log('ntfy failed: ' + e); return false; }
+}
+
+/** Run ONCE: makes a long random secret topic (kept private), logs it, and sends a test alert. */
+function setupNtfy() {
+  const props = PropertiesService.getScriptProperties();
+  let topic = props.getProperty('ntfyTopic');
+  if (!topic) {
+    topic = 'cvpro-' + (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '').slice(0, 24);
+    props.setProperty('ntfyTopic', topic);
+  }
+  const ok = notifyPhone('CV Studio test', 'Alerts are working');
+  Logger.log('Your secret ntfy topic is: ' + topic);
+  Logger.log('In the ntfy app tap + and subscribe to exactly this topic name. Test alert sent: ' + (ok ? 'yes' : 'NO - check the error above'));
+  return topic;
+}
+
+/** Run to send another test alert. */
+function testNtfy() { Logger.log('Alert sent: ' + notifyPhone('CV Studio test', 'Test alert')); }
+
+/** Run if you think the topic name leaked: makes a new one (re-subscribe in the app). */
+function newNtfyTopic() { PropertiesService.getScriptProperties().deleteProperty('ntfyTopic'); return setupNtfy(); }
+
+/** Run to switch phone alerts off. */
+function disableNtfy() { PropertiesService.getScriptProperties().deleteProperty('ntfyTopic'); Logger.log('Phone alerts are off.'); }
 
 /* ---------------- manual tests (no secrets inside) ---------------- */
 
