@@ -1,0 +1,42 @@
+BATCH 90 - SERVER HARDENING (Apps Script)
+==========================================
+You must update Apps Script, otherwise the website changes alone do nothing for security.
+
+BEFORE YOU START (this saved you last time)
+ - Open your current Code.gs and copy line 26 (const SHEET_ID = '...') into your phone Notes.
+
+STEPS
+1. Sheet > Extensions > Apps Script.
+2. Select all in Code.gs, delete, paste the whole new apps-script/Code.gs from this batch.
+3. Line 26: put your real SHEET_ID back. Click Save.
+4. Deploy > Manage deployments > pencil > Version: New version > Deploy.
+5. Log in to the admin page and place one test order. Check: order appears in the Sheet, the
+   "New CV Studio Order" email reaches you.
+6. OPTIONAL clean-up (Project Settings > show appsscript.json): you may delete this line from
+   "oauthScopes" because Code.gs no longer calls any outside website:
+      "https://www.googleapis.com/auth/script.external_request"
+   Remember the comma rule: the last item in the list has NO comma after it. If unsure, leave it, it is harmless.
+7. IMPORTANT: change your admin password to a long one (16+ characters, not a word you use elsewhere):
+   Admin > Settings > Change password. The new minimum is 14 characters.
+
+WHAT CHANGED AND WHY
+A) No more lock-outs. Before: 8 wrong passwords locked the owner login for 15 minutes, 150 wrong customer codes
+   locked ALL customers for 10 minutes. A stranger could do that on purpose. Now:
+   - each wrong owner password waits 1 second before the answer, each wrong customer code 0.4 second;
+   - you get ONE alert email per window ("many wrong owner passwords" after 8, "many wrong access codes" after 300);
+   - the right password / right code always works.
+   Trade-off, honestly: without a lock, a guesser can keep trying slowly. That is why a LONG password matters (step 7).
+   Customer codes are random 8 characters, so guessing them is practically hopeless.
+B) Order form abuse limits:
+   - phone must have 7 to 15 digits;
+   - one phone number: at most 3 orders per 6 hours;
+   - the confirmation email to the customer: only once per email address per 6 hours, the name in it is letters only
+     (max 3 words, no links), and it is NOT sent when your daily Gmail quota is nearly used (30 kept free for access codes);
+   - same order sent again within 10 minutes now returns the SAME order number (before: blank).
+C) Errors are now written to Apps Script "Executions" log (without customer data) so problems can be found.
+D) The ntfy phone alert code is removed.
+
+WHAT THIS DOES NOT FIX (honest)
+ - There is still no captcha. Someone can still send up to 40 fake orders per hour and make real customers see
+   "busy". Orders stay in the Sheet, nothing is lost, and the Gmail quota is protected, but it is annoying.
+ - The premium lock in the browser can still be bypassed by a technical person (see the audit report).

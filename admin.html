@@ -141,7 +141,7 @@ button,a,input,select,label,summary{touch-action:manipulation;-webkit-tap-highli
 .demo-prev{margin-top:10px;max-width:520px}
 </style><link rel="manifest" href="admin-manifest.webmanifest"><link rel="apple-touch-icon" href="img/icon-admin-180.png"><script src="js/pwa.js" defer></script></head><body><div class="wrap"><nav class="nav"><div class="brand">CV Studio <span>Owner</span></div><div class="links"><a href="index.html">Home</a><a href="builder.html">Builder</a></div></nav>
 
-<div id="ownerLogin" style="display:none"><div class="lg-wrap"><section class="lg-hero"><div class="lg-logo" aria-hidden="true"><svg viewBox="0 0 64 64" width="56" height="56"><rect width="64" height="64" rx="14" fill="#d99a2b"/><g fill="none" stroke="#14302d" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"><path d="M31 23.5A11 11 0 1 0 31 36.5"/><path d="M35.5 19.5 42.5 38 49.5 19.5"/></g><rect x="14" y="46" width="36" height="5" rx="2.5" fill="#14302d"/></svg></div><h1>Owner Login</h1><p>Owner password daalein. Ye server par check hota hai, site ke code mein kahin save nahi.</p></section><section class="lg-card"><label for="ownerPassInput">Owner Password</label><div class="lg-row"><input id="ownerPassInput" type="password" autocomplete="current-password" placeholder="Enter owner password"><button type="button" class="lg-show" aria-label="Show or hide password" onclick="togglePwd('ownerPassInput',this)">Show</button></div><button class="lg-go" id="ownerLoginBtn" type="button" onclick="ownerLogin()">Login</button><p class="lg-msg" id="ownerLoginMsg" role="status"></p><p class="lg-note">Sirf owner ke liye. Ghalat password bar bar dalne se login thori der ke liye band ho jata hai.</p></section></div></div>
+<div id="ownerLogin" style="display:none"><div class="lg-wrap"><section class="lg-hero"><div class="lg-logo" aria-hidden="true"><svg viewBox="0 0 64 64" width="56" height="56"><rect width="64" height="64" rx="14" fill="#d99a2b"/><g fill="none" stroke="#14302d" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"><path d="M31 23.5A11 11 0 1 0 31 36.5"/><path d="M35.5 19.5 42.5 38 49.5 19.5"/></g><rect x="14" y="46" width="36" height="5" rx="2.5" fill="#14302d"/></svg></div><h1>Owner Login</h1><p>Owner password daalein. Ye server par check hota hai, site ke code mein kahin save nahi.</p></section><section class="lg-card"><label for="ownerPassInput">Owner Password</label><div class="lg-row"><input id="ownerPassInput" type="password" autocomplete="current-password" placeholder="Enter owner password"><button type="button" class="lg-show" aria-label="Show or hide password" onclick="togglePwd('ownerPassInput',this)">Show</button></div><button class="lg-go" id="ownerLoginBtn" type="button" onclick="ownerLogin()">Login</button><p class="lg-msg" id="ownerLoginMsg" role="status"></p><p class="lg-note">Sirf owner ke liye. Ghalat password par jawab dheere aata hai aur bohat zyada ghalat koshishon par aap ko email alert milta hai.</p></section></div></div>
 
 <div id="ownerArea" style="display:none">
 <div class="ad-shell">
@@ -750,7 +750,7 @@ async function changePasswordUI(){
   var oldEl=$('oldPassInput'),newEl=$('newPassInput'),msg=$('changePassMsg'),btn=$('changePassBtn');
   var oldV=oldEl.value,newV=newEl.value.trim();
   if(!oldV||!newV){msg.textContent='Dono fields bharein.';return}
-  if(newV.length<12){msg.textContent='Naya password kam az kam 12 characters ka hona chahiye.';return}
+  if(newV.length<14){msg.textContent='Naya password kam az kam 14 characters ka hona chahiye.';return}
   btn.disabled=true;btn.textContent='Changing...';
   var r=await verifyWithBackend({action:'changePassword',oldPassword:oldV,newPassword:newV});
   btn.disabled=false;btn.textContent='Change Password';
@@ -758,7 +758,7 @@ async function changePasswordUI(){
     if(r.token)sessionStorage.setItem(TOK_KEY,r.token);
     oldEl.value='';newEl.value='';msg.textContent='Password badal gaya. Baqi sab devices logout ho gaye.';
   }else if(r&&r.error==='locked'){msg.textContent='Bohat zyada galat koshishen. 15 minute baad try karein.'}
-  else if(r&&r.error==='password_too_short'){msg.textContent='Naya password kam az kam 12 characters ka hona chahiye.'}
+  else if(r&&r.error==='password_too_short'){msg.textContent='Naya password kam az kam 14 characters ka hona chahiye.'}
   else if(r&&r.error==='wrong_password'){msg.textContent='Current password galat hai.'}
   else{msg.textContent='Password nahi badal saka. Dobara try karein.'}
 }

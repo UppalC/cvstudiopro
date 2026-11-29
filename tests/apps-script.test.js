@@ -15,24 +15,23 @@ function sheetOf(rows){
  return s;
 }
 function env(){
- const mails=[],cache={},props={},fetches=[];let fetchCode=200,fetchThrows=false;
+ const mails=[],cache={},props={},sleeps=[];let quota=100;
  const tabs={Codes:sheetOf([['code','used','note','date'],['CVPRO-AAAAAAAA',false,'',''],['CVPRO-BBBBBBBB',true,'','']]),
   OwnerLogin:sheetOf([['pw'],['Strong-Pass-1234']]),Settings:sheetOf([['key','value'],['whatsapp','923001234567'],['email','a@b.com']]),Orders:sheetOf([['ts','name','wa','email','tpl','note','status','code','upd','rem','txn']])};
  const ctx={SpreadsheetApp:{openById:()=>({getSheetByName:n=>tabs[n]||null,insertSheet:n=>{tabs[n]=sheetOf([]);return tabs[n]}})},
   CacheService:{getScriptCache:()=>({get:k=>cache[k]===undefined?null:cache[k],put:(k,v)=>{cache[k]=String(v)},remove:k=>{delete cache[k]}})},
   LockService:{getScriptLock:()=>({waitLock(){},releaseLock(){}})},
   PropertiesService:{getScriptProperties:()=>({getProperty:k=>props[k]||null,setProperty:(k,v)=>{props[k]=v},deleteProperty:k=>{delete props[k]}})},
-  UrlFetchApp:{fetch:(u,o)=>{if(fetchThrows)throw new Error('network down');fetches.push({url:u,opts:o});return {getResponseCode:()=>fetchCode}}},
-  MailApp:{sendEmail:(...a)=>mails.push(a),getRemainingDailyQuota:()=>100},
+  MailApp:{sendEmail:(...a)=>mails.push(a),getRemainingDailyQuota:()=>quota},
   Session:{getEffectiveUser:()=>({getEmail:()=>'owner@example.com'}),getScriptTimeZone:()=>'UTC'},
-  Utilities:{newBlob:(d,m,n)=>({data:d,mime:m,name:n}),getUuid:()=>crypto.randomUUID(),DigestAlgorithm:{SHA_256:'sha256'},Charset:{UTF_8:'utf8'},
+  Utilities:{sleep:ms=>sleeps.push(ms),newBlob:(d,m,n)=>({data:d,mime:m,name:n}),getUuid:()=>crypto.randomUUID(),DigestAlgorithm:{SHA_256:'sha256'},Charset:{UTF_8:'utf8'},
    computeDigest:(a,s)=>Array.from(crypto.createHash('sha256').update(s,'utf8').digest()).map(b=>b>127?b-256:b),formatDate:d=>d.toISOString().replace(/\.\d+Z$/,'')},
   ContentService:{MimeType:{JSON:'json'},createTextOutput:t=>({text:t,setMimeType(){return this}})},
   Logger:{log(){}},console};
  vm.createContext(ctx);vm.runInContext(SRC,ctx);
  const call=body=>JSON.parse(ctx.doPost({postData:{contents:JSON.stringify(body)}}).text);
  const mkDate=ms=>vm.runInContext('new Date('+ms+')',ctx); /* Date from the same realm as Code.gs */
- return {ctx,tabs,mails,call,cache,mkDate,props,fetches,setFetch:(c,t)=>{fetchCode=c;fetchThrows=!!t}};
+ return {ctx,tabs,mails,call,cache,mkDate,props,sleeps,setQuota:q=>{quota=q}};
 }
 const PW='Strong-Pass-1234';
 test('owner can log in; wrong password is rejected',()=>{
@@ -40,25 +39,28 @@ test('owner can log in; wrong password is rejected',()=>{
  const r=e.call({action:'verifyOwner',password:PW});assert.equal(r.valid,true);assert.ok(r.token.length>=32);
  assert.match(e.tabs.OwnerLogin.rows[1][0],/^h1\$/);
 });
-test('owner lock: 8 wrong passwords lock the login and send exactly one alert email',()=>{
+test('owner login is NEVER locked by strangers: wrong tries are slowed down, one alert email, the real owner still gets in',()=>{
  const e=env();
  for(let i=0;i<7;i++)assert.equal(e.call({action:'verifyOwner',password:'x'+i}).valid,false);
  assert.equal(e.mails.length,0);
- e.call({action:'verifyOwner',password:'x8'});assert.equal(e.mails.length,1);assert.match(e.mails[0][1],/owner login locked/);
- const r=e.call({action:'verifyOwner',password:PW});assert.equal(r.valid,false);assert.equal(r.error,'locked');
- e.call({action:'verifyOwner',password:'y'});assert.equal(e.mails.length,1);
+ e.call({action:'verifyOwner',password:'x8'});assert.equal(e.mails.length,1);assert.match(e.mails[0][1],/many wrong owner passwords/);assert.match(e.mails[0][2],/NOT locked/);
+ for(let i=0;i<20;i++)e.call({action:'verifyOwner',password:'y'+i});
+ assert.equal(e.mails.length,1,'only one alert per window');
+ assert.equal(e.sleeps.filter(x=>x===1000).length,28,'every wrong password waited');
+ const r=e.call({action:'verifyOwner',password:PW});assert.equal(r.valid,true);assert.ok(r.token.length>=32);
 });
 test('customer code: valid code works once, used code is refused',()=>{
  const e=env();assert.equal(e.call({action:'verifyCustomer',code:'cvpro-aaaaaaaa'}).valid,true);
  const r=e.call({action:'verifyCustomer',code:'CVPRO-AAAAAAAA'});assert.equal(r.valid,false);assert.equal(r.reason,'used');
  assert.equal(e.call({action:'verifyCustomer',code:'CVPRO-ZZZZZZZZ'}).reason,'not_found');
 });
-test('customer code lock needs 150 wrong tries; a real customer is still served before that',()=>{
+test('customer codes are never locked for everyone; a real customer is served even during a guessing attack',()=>{
  const e=env();
- for(let i=0;i<149;i++)e.call({action:'verifyCustomer',code:'CVPRO-X'+i});
+ for(let i=0;i<400;i++)e.call({action:'verifyCustomer',code:'CVPRO-X'+i});
+ assert.equal(e.mails.filter(m=>/many wrong access codes/.test(m[1])).length,1,'owner is told once');
+ assert.equal(e.sleeps.filter(x=>x===400).length,400);
  assert.equal(e.call({action:'verifyCustomer',code:'CVPRO-AAAAAAAA'}).valid,true);
- for(let i=0;i<150;i++)e.call({action:'verifyCustomer',code:'CVPRO-Y'+i});
- assert.equal(e.call({action:'verifyCustomer',code:'CVPRO-BBBBBBBB'}).reason,'too_many');
+ assert.equal(e.call({action:'verifyCustomer',code:'CVPRO-BBBBBBBB'}).reason,'used');
 });
 test('Control tab keys are saved and validated',()=>{
  const e=env(),r=e.call({action:'saveSiteSettings',password:PW,values:{site_name:'My <b>CV</b> Site',tpl_free:'t2, T21, bad, t999999,t5',demo_video:'https://youtu.be/abc123'}});
@@ -155,41 +157,47 @@ test('admin actions are refused without a session',()=>{
 });
 test('the repo copy never contains a real sheet id or secrets',()=>{assert.match(SRC,/PASTE_YOUR_SHEET_ID_HERE/);assert.ok(!/AIza|sk-[A-Za-z0-9]{20}/.test(SRC))});
 
-test('phone alert: off by default, no network call and the order still works',()=>{
- const e=env();const r=e.call({action:'submitOrder',name:'Ali',whatsapp:'0300123',email:'ali@x.com',template:'t5'});
- assert.equal(r.valid,true);assert.equal(e.fetches.length,0);
+const ORD=(n,extra)=>Object.assign({action:'submitOrder',name:'Ali Khan',whatsapp:'03001234'+n,email:'ali'+n+'@x.com',template:'t5'},extra||{});
+test('order: duplicate within 10 minutes returns the SAME order number (not blank)',()=>{
+ const e=env();const a=e.call(ORD('01'));const b=e.call(ORD('01'));
+ assert.equal(a.valid,true);assert.equal(b.duplicate,true);assert.equal(b.orderNo,a.orderNo);assert.equal(e.tabs.Orders.rows.length,2);
 });
-test('phone alert: setupNtfy makes a long private topic, keeps it, and sends a test',()=>{
- const e=env();const t=e.ctx.setupNtfy();
- assert.match(t,/^cvpro-[0-9a-f]{24}$/);assert.equal(e.props.ntfyTopic,t);
- assert.equal(e.fetches.length,1);assert.equal(e.fetches[0].url,'https://ntfy.sh/'+t);
- assert.equal(e.ctx.setupNtfy(),t,'running setup again keeps the same topic');
- assert.notEqual(e.ctx.newNtfyTopic(),t,'newNtfyTopic really changes it');
+test('order: bad phone numbers are refused',()=>{
+ const e=env();
+ assert.equal(e.call(ORD('01',{whatsapp:'12'})).error,'bad_phone');
+ assert.equal(e.call(ORD('01',{whatsapp:'abcdefgh'})).error,'bad_phone');
+ assert.equal(e.call(ORD('01',{whatsapp:'1234567890123456'})).error,'bad_phone');
+ assert.equal(e.call(ORD('01',{whatsapp:'+92 300 1234567'})).valid,true);
 });
-test('phone alert: a new order sends ONLY order number and template, never personal details',()=>{
- const e=env();const t=e.ctx.setupNtfy();e.fetches.length=0;
- const r=e.call({action:'submitOrder',name:'Ali Khan',whatsapp:'03001234567',email:'ali@x.com',template:'t5',note:'secret note',txn:'TX555'});
- assert.equal(r.valid,true);assert.equal(e.fetches.length,1);
- const f=e.fetches[0];assert.equal(f.url,'https://ntfy.sh/'+t);
- assert.equal(f.opts.payload,r.orderNo+' - template t5');
- const all=JSON.stringify(f);
- for(const bad of ['Ali','03001234567','ali@x.com','secret note','TX555'])assert.ok(!all.includes(bad),bad+' must not be sent');
- assert.match(f.opts.headers.Title,/^[\x20-\x7E]+$/);
+test('order: one phone number can place at most 3 different orders per 6 hours',()=>{
+ const e=env();
+ for(const t of ['t1','t2','t3'])assert.equal(e.call(ORD('01',{template:t,email:''})).valid,true);
+ assert.equal(e.call(ORD('01',{template:'t4',email:''})).error,'busy');
 });
-test('phone alert: a failing or offline ntfy never breaks an order',()=>{
- const e=env();e.ctx.setupNtfy();
- e.setFetch(500);let r=e.call({action:'submitOrder',name:'A',whatsapp:'0300111',template:'t2'});assert.equal(r.valid,true);
- e.setFetch(200,true);r=e.call({action:'submitOrder',name:'B',whatsapp:'0300222',template:'t3'});assert.equal(r.valid,true);
- assert.equal(e.tabs.Orders.rows.length,3);
+test('order: customer confirmation email is limited (once per address, plain name only, kept off when quota is low)',()=>{
+ const e=env();
+ const hostile='Click http://evil.example/?x=1 NOW <b>win</b>';
+ e.call(ORD('01',{name:hostile,email:'victim@x.com'}));
+ const conf=e.mails.filter(m=>m[0]&&m[0].to==='victim@x.com');assert.equal(conf.length,1);
+ const greet=conf[0][0].body.split('\n')[0];assert.ok(!/[.:\/<>]/.test(greet.replace(/,$/,'')),'greeting has no link, dot or html: '+greet);assert.ok(greet.split(' ').length<=7);
+ assert.equal(e.call(ORD('09',{name:'محمد اکرم',email:'u9@x.com'})).valid,true);assert.match(e.mails.filter(m=>m[0]&&m[0].to==='u9@x.com')[0][0].body,/^Assalam o Alaikum محمد اکرم,/);
+ e.call(ORD('02',{email:'victim@x.com'}));assert.equal(e.mails.filter(m=>m[0]&&m[0].to==='victim@x.com').length,1,'same address is not emailed again');
+ e.setQuota(20);e.call(ORD('03',{email:'other@x.com'}));assert.equal(e.mails.filter(m=>m[0]&&m[0].to==='other@x.com').length,0,'quota reserved for access codes');
+ assert.equal(e.tabs.Orders.rows.length,5,'all 4 orders are still saved (plus header row)');
 });
-test('phone alert: duplicate order does not alert twice; disableNtfy stops alerts; bad topic is ignored',()=>{
- const e=env();e.ctx.setupNtfy();e.fetches.length=0;
- e.call({action:'submitOrder',name:'Ali',whatsapp:'0300123',template:'t5'});
- e.call({action:'submitOrder',name:'Ali',whatsapp:'0300123',template:'t5'});assert.equal(e.fetches.length,1);
- e.ctx.disableNtfy();e.call({action:'submitOrder',name:'Sara',whatsapp:'0300999',template:'t6'});assert.equal(e.fetches.length,1);
- e.props.ntfyTopic='short';e.call({action:'submitOrder',name:'Z',whatsapp:'0300888',template:'t7'});assert.equal(e.fetches.length,1);
+test('order: owner is still emailed about new orders, and an order never fails because of email',()=>{
+ const e=env();e.call(ORD('01'));assert.ok(e.mails.some(m=>m[0]==='owner@example.com'&&/New CV Studio Order/.test(m[1])));
+ e.ctx.MailApp.sendEmail=()=>{throw new Error('quota')};
+ assert.equal(e.call(ORD('02')).valid,true);
 });
-test('the ntfy topic is never in the repo code or in public settings',()=>{
- assert.ok(!/ntfy\.sh\/[A-Za-z0-9_-]{8,}/.test(SRC.replace(/'https:\/\/ntfy\.sh\/' \+ topic/,'')));
- const e=env();const t=e.ctx.setupNtfy();assert.ok(!JSON.stringify(e.call({action:'getSettings'})).includes(t));
+test('owner password: new password must be 14+ characters',()=>{
+ const e=env();
+ assert.equal(e.call({action:'changePassword',oldPassword:PW,newPassword:'short-13-char'}).error,'password_too_short');
+ assert.equal(e.call({action:'changePassword',oldPassword:PW,newPassword:'long-enough-pass-9'}).valid,true);
 });
+test('server errors are logged without the request body',()=>{
+ const e=env();const logs=[];e.ctx.Logger.log=m=>logs.push(String(m));
+ const out=JSON.parse(e.ctx.doPost({postData:{contents:'{"action":"submitOrder","name":"Secret Person"'}}).text);
+ assert.equal(out.error,'server_error');assert.ok(logs.some(l=>/doPost error/.test(l)));assert.ok(!logs.join('|').includes('Secret Person'));
+});
+test('phone-alert (ntfy) code is gone from Code.gs',()=>{assert.ok(!/ntfy|UrlFetchApp/i.test(SRC))});

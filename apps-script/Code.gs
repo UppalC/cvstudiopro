@@ -35,13 +35,20 @@ const CLAIM_DAYS = 30;           // customers are told to report problems within
 const POLICY_VERSION = '2026-11-25'; // which Refund/Terms text was live (written into the audit log)
 
 const STATUSES = ['Pending', 'Approved', 'In Progress', 'Completed', 'Cancelled'];
-const OWNER_MAX_FAILS = 8;       // wrong owner passwords before lock
-const OWNER_LOCK_SECONDS = 900;  // 15 minutes
-const CODE_MAX_FAILS = 150;       // wrong customer codes (all users together) per window
-const CODE_LOCK_SECONDS = 600;   // 10 minutes
+/* Batch 90: NO hard lockouts any more. A public lock lets a stranger lock the owner (or every customer) out.
+   Instead each wrong guess is slowed down and the owner gets ONE alert email per window. */
+const OWNER_MAX_FAILS = 8;       // wrong owner passwords in one window before the owner gets an alert email
+const OWNER_LOCK_SECONDS = 900;  // length of that counting window (15 minutes)
+const WRONG_PASSWORD_DELAY_MS = 1000; // every wrong owner password waits this long before answering
+const CODE_ALERT_FAILS = 300;     // wrong customer codes in one window before the owner gets an alert email
+const CODE_WINDOW_SECONDS = 600; // 10 minutes
+const WRONG_CODE_DELAY_MS = 400; // every wrong customer code waits this long before answering
 const SESSION_SECONDS = 21600;   // 6 hours (maximum CacheService allows)
-const MIN_PASSWORD_LENGTH = 12;
+const MIN_PASSWORD_LENGTH = 14;
 const MAX_ORDERS_PER_HOUR = 40;
+const MAX_ORDERS_PER_PHONE = 3;      // same WhatsApp number, per 6 hours (CacheService maximum)
+const EMAIL_RESERVE = 30;            // daily email quota kept free for access-code emails
+const PHONE_WINDOW_SECONDS = 21600;
 const REMINDER_COOLDOWN_HOURS = 6;
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -73,6 +80,7 @@ function doPost(e) {
       default:               return respond({ valid: false, error: 'unknown_action' });
     }
   } catch (err) {
+    Logger.log('doPost error: ' + (err && err.message ? err.message : err)); // never log the request body (personal data)
     return respond({ valid: false, error: 'server_error' });
   }
 }
@@ -129,7 +137,6 @@ function safeEq(a, b) {
 function verifyOwnerPassword(password) {
   password = String(password || '');
   if (!password) return { valid: false };
-  if (getFails('owner') >= OWNER_MAX_FAILS) return { valid: false, error: 'locked' };
   const sheet = SpreadsheetApp.openById(SHEET_ID).getSheetByName(OWNER_TAB);
   if (!sheet) return { valid: false, error: 'no_owner_tab' };
   const cell = sheet.getRange('A2');
@@ -147,10 +154,11 @@ function verifyOwnerPassword(password) {
   }
   if (ok) { clearFails('owner'); return { valid: true }; }
   addFail('owner', OWNER_LOCK_SECONDS);
+  Utilities.sleep(WRONG_PASSWORD_DELAY_MS);
   if (getFails('owner') === OWNER_MAX_FAILS) {
     try {
-      MailApp.sendEmail(Session.getEffectiveUser().getEmail(), 'CV Studio: owner login locked',
-        'Owner login was locked for ' + (OWNER_LOCK_SECONDS / 60) + ' minutes after ' + OWNER_MAX_FAILS + ' wrong passwords. If this was not you, someone is trying to guess your password: change it (Google Sheet > OwnerLogin > A2) and check your Google account security.');
+      MailApp.sendEmail(Session.getEffectiveUser().getEmail(), 'CV Studio: many wrong owner passwords',
+        OWNER_MAX_FAILS + ' wrong owner passwords were entered within ' + (OWNER_LOCK_SECONDS / 60) + ' minutes. Each wrong try is slowed down, but the login is NOT locked, so you can still log in. If this was not you, someone is trying to guess your password: change it in Admin > Settings to a long one (16+ characters) and check your Google account security.');
     } catch (e) { Logger.log('lock alert failed: ' + e); }
   }
   return { valid: false };
@@ -219,7 +227,6 @@ function changeOwnerPassword(oldPassword, newPassword) {
 function verifyCustomerCode(code) {
   code = String(code || '').trim().toUpperCase();
   if (!code || code.length > 60) return { valid: false };
-  if (getFails('code') >= CODE_MAX_FAILS) return { valid: false, reason: 'too_many' };
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
@@ -234,14 +241,20 @@ function verifyCustomerCode(code) {
         }
         sheet.getRange(i + 1, 2).setValue(true);
         sheet.getRange(i + 1, 4).setValue(new Date());
-        clearFails('code');
         return { valid: true };
       }
     }
   } finally {
     lock.releaseLock();
   }
-  addFail('code', CODE_LOCK_SECONDS);
+  addFail('code', CODE_WINDOW_SECONDS);
+  Utilities.sleep(WRONG_CODE_DELAY_MS);
+  if (getFails('code') === CODE_ALERT_FAILS) {
+    try {
+      MailApp.sendEmail(Session.getEffectiveUser().getEmail(), 'CV Studio: many wrong access codes',
+        CODE_ALERT_FAILS + ' wrong access codes were tried within ' + (CODE_WINDOW_SECONDS / 60) + ' minutes. Customers are NOT locked out. Someone may be guessing codes. Codes are random, so guessing is very unlikely to work. If it keeps happening, tell your developer.');
+    } catch (e) { Logger.log('code alert failed: ' + e); }
+  }
   return { valid: false, reason: 'not_found' };
 }
 
@@ -443,11 +456,18 @@ function submitOrder(body) {
   let email = String(body.email || '').trim().slice(0, 120);
   if (!/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(email)) email = '';
   if (!name || !whatsapp) return { valid: false, error: 'missing_fields' };
+  const phoneDigits = whatsapp.replace(/\D/g, '');
+  if (phoneDigits.length < 7 || phoneDigits.length > 15) return { valid: false, error: 'bad_phone' };
   const hourKey = 'orders_hour';
   const count = Number(cache.get(hourKey) || 0);
   if (count >= MAX_ORDERS_PER_HOUR) return { valid: false, error: 'busy' };
-  const dupKey = 'dup_' + whatsapp.replace(/\D/g, '') + '_' + String(body.template || '').slice(0, 5);
-  if (cache.get(dupKey)) return { valid: true, duplicate: true };
+  const dupKey = 'dup_' + phoneDigits + '_' + String(body.template || '').slice(0, 5);
+  const dupHit = cache.get(dupKey);
+  if (dupHit) return dupHit === '1' ? { valid: true, duplicate: true } : { valid: true, duplicate: true, orderNo: dupHit }; // same order again: give back the same order number
+  const phoneKey = 'phone_' + phoneDigits;
+  const phoneCount = Number(cache.get(phoneKey) || 0);
+  if (phoneCount >= MAX_ORDERS_PER_PHONE) return { valid: false, error: 'busy' };
+  cache.put(phoneKey, String(phoneCount + 1), PHONE_WINDOW_SECONDS);
   cache.put(hourKey, String(count + 1), 3600);
   cache.put(dupKey, '1', 600);
   const txn = String(body.txn || '').replace(/[^A-Za-z0-9 _\/.-]/g, '').trim().slice(0, 40);
@@ -460,17 +480,22 @@ function submitOrder(body) {
     orderNo = orderNumber(sheet.getLastRow());
     audit(orderNo, 'ORDER_CREATED', 'template=' + cleanCell(body.template, 20) + '; txn=' + (txn || 'none') + '; price shown: ' + priceShown + '; email given: ' + (email ? 'yes' : 'no') + '; policy ' + POLICY_VERSION);
   } finally { lock.releaseLock(); }
+  cache.put(dupKey, orderNo, 600);
   try {
-    MailApp.sendEmail(Session.getEffectiveUser().getEmail(), 'New CV Studio Order ' + orderNo, 'New order ' + orderNo + ' from ' + name + ' - ' + (email || whatsapp) + (txn ? '\nTransaction ID: ' + txn : '\nNo transaction ID given yet.'));
+    if (MailApp.getRemainingDailyQuota() >= 5) MailApp.sendEmail(Session.getEffectiveUser().getEmail(), 'New CV Studio Order ' + orderNo, 'New order ' + orderNo + ' from ' + name + ' - ' + (email || whatsapp) + (txn ? '\nTransaction ID: ' + txn : '\nNo transaction ID given yet.'));
   } catch (e) { Logger.log('owner notification failed: ' + e); }
-  notifyPhone('New CV order', orderNo + ' - template ' + (cleanCell(body.template, 20) || 'n/a'));
-  if (email) {
+  /* Batch 90: the customer confirmation goes to an address a stranger typed, so it is limited: one per address per 6 hours,
+     only plain letters in the name, and never when the daily email quota is nearly used up (that quota is for access codes). */
+  const confirmKey = 'cf_' + email.toLowerCase();
+  if (email && !cache.get(confirmKey) && MailApp.getRemainingDailyQuota() > EMAIL_RESERVE) {
+    cache.put(confirmKey, '1', PHONE_WINDOW_SECONDS);
+    const safeName = name.replace(/[^\p{L}\p{M} '\-]/gu, '').split(/\s+/).filter(Boolean).slice(0, 3).join(' ').slice(0, 30) || 'there'; // letters only, max 3 words: no links, no dots, no html
     try {
       const ps = paymentSummaryText();
       MailApp.sendEmail({
         to: email,
         subject: 'We received your CV Studio Pro order ' + orderNo,
-        body: 'Assalam o Alaikum ' + name + ',\n\nThank you for your order. Your order number is ' + orderNo + '.\n' + ps.price + ps.pay + ps.wa + '\nAfter paying, send the payment screenshot together with your order number (' + orderNo + '). We will confirm your payment and email your unlock code. Confirmation is done manually, so it is not instant.\n\nIf you did not place this order, please ignore this email.\n\nCV Studio Pro',
+        body: 'Assalam o Alaikum ' + safeName + ',\n\nThank you for your order. Your order number is ' + orderNo + '.\n' + ps.price + ps.pay + ps.wa + '\nAfter paying, send the payment screenshot together with your order number (' + orderNo + '). We will confirm your payment and email your unlock code. Confirmation is done manually, so it is not instant.\n\nIf you did not place this order, please ignore this email.\n\nCV Studio Pro',
         name: 'CV Studio Pro'
       });
     } catch (e) { Logger.log('customer confirmation failed: ' + e); }
@@ -838,52 +863,6 @@ function updateStatus(rowIndex, status) {
   audit(orderNumber(rowIndex), 'STATUS', status);
   return { valid: true };
 }
-
-/* ---------------- phone alert (ntfy.sh) ----------------
-   The secret topic name lives ONLY in Script Properties (never in the sheet, never in GitHub).
-   The alert holds an order number and a template name, never a customer name, phone or email. */
-function ntfyTopic() { return PropertiesService.getScriptProperties().getProperty('ntfyTopic') || ''; }
-
-/** Sends one short alert to the owner's phone. Never throws and never blocks an order. */
-function notifyPhone(title, text) {
-  try {
-    const topic = ntfyTopic();
-    if (!/^[A-Za-z0-9_-]{16,64}$/.test(topic)) return false;
-    const res = UrlFetchApp.fetch('https://ntfy.sh/' + topic, {
-      method: 'post',
-      payload: String(text).slice(0, 200),
-      contentType: 'text/plain; charset=utf-8',
-      headers: { Title: String(title).replace(/[^\x20-\x7E]/g, '').slice(0, 60), Tags: 'bell', Priority: '4' },
-      muteHttpExceptions: true
-    });
-    const code = res.getResponseCode();
-    if (code < 200 || code >= 300) { Logger.log('ntfy refused: HTTP ' + code); return false; }
-    return true;
-  } catch (e) { Logger.log('ntfy failed: ' + e); return false; }
-}
-
-/** Run ONCE: makes a long random secret topic (kept private), logs it, and sends a test alert. */
-function setupNtfy() {
-  const props = PropertiesService.getScriptProperties();
-  let topic = props.getProperty('ntfyTopic');
-  if (!topic) {
-    topic = 'cvpro-' + (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '').slice(0, 24);
-    props.setProperty('ntfyTopic', topic);
-  }
-  const ok = notifyPhone('CV Studio test', 'Alerts are working');
-  Logger.log('Your secret ntfy topic is: ' + topic);
-  Logger.log('In the ntfy app tap + and subscribe to exactly this topic name. Test alert sent: ' + (ok ? 'yes' : 'NO - check the error above'));
-  return topic;
-}
-
-/** Run to send another test alert. */
-function testNtfy() { Logger.log('Alert sent: ' + notifyPhone('CV Studio test', 'Test alert')); }
-
-/** Run if you think the topic name leaked: makes a new one (re-subscribe in the app). */
-function newNtfyTopic() { PropertiesService.getScriptProperties().deleteProperty('ntfyTopic'); return setupNtfy(); }
-
-/** Run to switch phone alerts off. */
-function disableNtfy() { PropertiesService.getScriptProperties().deleteProperty('ntfyTopic'); Logger.log('Phone alerts are off.'); }
 
 /* ---------------- manual tests (no secrets inside) ---------------- */
 
