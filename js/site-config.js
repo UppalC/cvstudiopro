@@ -42,9 +42,17 @@
     box.setAttribute('data-src',src);box.textContent='';
     var h=document.createElement('h2');h.textContent='Watch: how to make a CV';
     var w=document.createElement('div');w.className='demo-frame';
-    var f=document.createElement('iframe');f.src=src;f.title='CV Studio Pro demo video';f.loading='lazy';
-    f.setAttribute('allow','fullscreen; picture-in-picture');f.setAttribute('allowfullscreen','');f.referrerPolicy='strict-origin-when-cross-origin';
-    w.appendChild(f);box.appendChild(h);box.appendChild(w);box.hidden=false;
+    /* Privacy: nothing is loaded from YouTube/Google until the visitor presses play. */
+    var b=document.createElement('button');b.type='button';b.className='demo-play';b.style.backgroundImage="url('video/guide-poster.jpg')";
+    var pl=document.createElement('span');pl.className='demo-play-icon';pl.setAttribute('aria-hidden','true');pl.textContent='\u25B6';
+    var lb=document.createElement('span');lb.className='demo-play-label';lb.textContent='Play video (loads from YouTube / Google)';
+    b.appendChild(pl);b.appendChild(lb);b.setAttribute('aria-label','Play the guide video. It loads from YouTube or Google.');
+    b.addEventListener('click',function(){
+      var f=document.createElement('iframe');f.src=/youtube/.test(src)?src+(src.indexOf('?')<0?'?':'&')+'autoplay=1':src;f.title='CV Studio Pro demo video';
+      f.setAttribute('allow','autoplay; fullscreen; picture-in-picture');f.setAttribute('allowfullscreen','');f.referrerPolicy='strict-origin-when-cross-origin';
+      w.textContent='';w.appendChild(f);
+    });
+    w.appendChild(b);box.appendChild(h);box.appendChild(w);box.hidden=false;
   }
   function apply(s){if(!s)return;try{name(s.site_name)}catch(e){}try{video(s.demo_video)}catch(e){}}
   try{video('')}catch(e){}

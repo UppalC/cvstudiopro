@@ -40,7 +40,7 @@ test('guide explains how to add the site to the phone home screen', () => {
 test('terms say how offers work (Premium only, price at checkout) and the date is current', () => {
   const s = read('terms.html');
   assert.ok(/offer applies to the Premium CV price only/.test(s) && /price shown at checkout/.test(s));
-  assert.ok(s.includes('Last updated: 26 November 2026'));
+  assert.ok(s.includes('Last updated: 30 November 2026'));
 });
 
 test('claims window and record keeping are stated consistently (30 days, 36 months)', () => {
@@ -48,7 +48,43 @@ test('claims window and record keeping are stated consistently (30 days, 36 mont
   assert.ok(/within 30 days of the date we email your access code/.test(r) && /does not take away any right you have under the law/.test(r));
   assert.ok(/up to 36 months/.test(p) && /transaction record without your name/.test(p) && !/up to 12 months/.test(p));
   assert.ok(/must be reported within 30 days/.test(t));
-  for (const s of [r, p, t]) assert.ok(s.includes('Last updated: 26 November 2026'));
+  for (const s of [r, p, t]) assert.ok(s.includes('Last updated: 30 November 2026'));
   const code = fs.readFileSync(path.join(root, 'apps-script/Code.gs'), 'utf8');
   assert.ok(/CLAIM_DAYS = 30/.test(code) && /RETENTION_MONTHS = 36/.test(code), 'Code.gs uses the same numbers as the public pages');
+});
+
+test('one complaint deadline everywhere: 30 days (old 7-day request limit is gone)', () => {
+  const r = read('refund.html');
+  assert.ok(!/within 7 days of your payment/.test(r), 'refund policy must not contradict itself');
+  assert.ok(/<h2>6\. How to request a refund<\/h2><p>Contact us as soon as you can, and within 30 days/.test(r));
+  for (const f of ['refund.html', 'pricing.html', 'guide.html', 'terms.html']) assert.ok(/30 days/.test(read(f)), f + ' mentions the 30-day limit');
+});
+
+test('guide, privacy and pricing describe the order exactly as the code works', () => {
+  const g = read('guide.html'), p = read('privacy.html'), pr = read('pricing.html');
+  assert.ok(!/Your CV details go with the order, so you do not type/.test(g));
+  assert.ok(/If you send the order on WhatsApp, your CV details go with it too/.test(g));
+  assert.ok(/we do not receive your CV text/.test(p) && !/chosen template, notes, your CV text/.test(p));
+  assert.ok(/by email or WhatsApp/.test(pr) && /on WhatsApp if you did not give an email/.test(pr));
+  const app = fs.readFileSync(path.join(root, 'js/app.js'), 'utf8');
+  assert.ok(!/cvText|resumeText|cvData\s*:/.test(app.slice(app.indexOf("action:'submitOrder'"), app.indexOf("action:'submitOrder'") + 400)), 'online order does not send CV text');
+});
+
+test('privacy and cookies mention the guide video provider and that it loads only after play; no "Google Workspace" claim', () => {
+  const p = read('privacy.html'), c = read('cookies.html');
+  assert.ok(/YouTube or Google Drive/.test(p) && /after you press play/.test(p) && !/Google Workspace/.test(p));
+  assert.ok(/nothing is loaded from that provider until you press play/.test(c));
+  assert.ok(/normally within 3 months after the 36 months end/.test(p));
+});
+
+test('terms state currency, the one-device rule and what happens when browser data is cleared', () => {
+  const t = read('terms.html');
+  assert.ok(/Pakistani rupees/.test(t) && /works on one device and browser/.test(t) && /clear your browser data/.test(t));
+});
+
+test('video embed never loads a third-party iframe before the visitor presses play', () => {
+  const s = fs.readFileSync(path.join(root, 'js/site-config.js'), 'utf8');
+  const fn = s.slice(s.indexOf('function video(u)'), s.indexOf('function apply('));
+  assert.ok(/demo-play/.test(fn) && /addEventListener\('click'/.test(fn));
+  assert.ok(fn.indexOf("createElement('iframe')") > fn.indexOf("addEventListener('click'"), 'iframe is created inside the click handler');
 });

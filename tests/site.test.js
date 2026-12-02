@@ -27,7 +27,7 @@ test('public pages have title, description, canonical; admin is noindex',()=>{
   const s=read(f);assert.match(s,/<title>[^<]{10,}<\/title>/,f+' title');
   assert.match(s,/<meta name="description" content="[^"]{60,}"/,f+' description');assert.match(s,/rel="canonical"/,f+' canonical');
  });
- assert.match(read('admin.html'),/noindex/);assert.match(read('robots.txt'),/Disallow: \/admin\.html/);
+ assert.match(read('admin.html'),/noindex/);assert.doesNotMatch(read('robots.txt'),/admin/);
 });
 test('privacy policy: numbered sections 1..N in order and covers the countries we serve',()=>{
  const s=read('privacy.html'),nums=[...s.matchAll(/<h2>(\d+)\./g)].map(m=>+m[1]);
