@@ -1,0 +1,25 @@
+BATCH 92 - EMAIL FORMULA FIX + DUPLICATE TRANSACTION ID WARNING (Apps Script)
+=============================================================================
+You must update Apps Script (the fix is in Code.gs).
+
+BEFORE YOU START: copy line 26 (const SHEET_ID = '...') into your phone Notes.
+
+STEPS
+1. Sheet > Extensions > Apps Script.
+2. Select all in Code.gs, delete, paste the whole new apps-script/Code.gs from this batch.
+3. Line 26: put your real SHEET_ID back. Click Save.
+4. Deploy > Manage deployments > pencil icon > Version: New version > Deploy.
+   (Use the SAME deployment that your website uses. Its ID starts with AKfycbwR0RepX. Do not create a new deployment:
+    a new deployment gets a NEW web address and the website would stop reaching the server.)
+5. Place one test order with a normal email. Check: order is in the Sheet, you got the owner email.
+6. Optional test: place a second test order with the SAME Transaction ID. In Admin the card shows a yellow
+   warning, and the owner email says "WARNING: this Transaction ID was already used in CV-xxxx".
+
+WHAT CHANGED
+- Email field: only normal emails are accepted now. Text like =IMPORTDATA("...") is dropped (the order is still saved,
+  just without an email), so it can never become a formula in your Sheet.
+- Transaction ID typed twice (ignoring capital letters, spaces and dashes; IDs shorter than 4 characters are ignored)
+  is flagged in Admin and in the owner email. Approve then asks "Did you check your JazzCash/bank?". Nothing is blocked.
+- Transaction ID can no longer start with - . or /.
+
+STILL TO DO BY YOU (not code): archive the OLD Apps Script deployment (see the security how-to).

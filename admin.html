@@ -36,6 +36,7 @@ button,a,input,select,label,summary{touch-action:manipulation;-webkit-tap-highli
 .lg-show:focus-visible,.lg-go:focus-visible{outline:3px solid #1d4ed8;outline-offset:2px}
 .lg-msg{min-height:20px;margin:10px 0 0;font-size:14px;font-weight:700;color:#b91c1c}
 .lg-note{margin:6px 0 0;font-size:12.5px;line-height:1.5;color:var(--ad-mut)}
+.ad-dup{display:block;margin-top:6px;background:#fef3c7;color:#78350f;border:1px solid #f59e0b;border-radius:10px;padding:7px 10px;font-size:13px;font-weight:700;line-height:1.4}
 .ad-hold{display:inline-block;margin-top:6px;background:#e0e7ff;color:#312e81;border:1px solid #a5b4fc;border-radius:999px;padding:3px 10px;font-size:12px;font-weight:800}
 .ad-btn.ev{border-color:#4f46e5;color:#3730a3}
 .ad-back{display:none;align-items:center;gap:6px;font:inherit;font-weight:800;font-size:14px;min-height:40px;padding:0 14px 0 10px;border-radius:999px;border:1px solid rgba(255,255,255,.35);background:rgba(255,255,255,.12);color:#fff;cursor:pointer;margin-bottom:10px}
@@ -603,6 +604,7 @@ function card(o){
    +(g==='new'?'<div class="ad-meta">Aaya: '+esc(ageText(o.timestamp).t)+(ageText(o.timestamp).old?'<span class="ad-age">payment ka intezar</span>':'')+(o.reminded?' &middot; Reminder bheja: '+esc(fmtDate(o.reminded)):'')+'</div>':'')
    +(o.note?'<div class="ad-meta">Note: '+esc(o.note)+'</div>':'')
    +'<div class="ad-meta"><b>'+esc(o.orderNo||'')+'</b>'+(o.txn?' &middot; Txn ID: <b>'+esc(o.txn)+'</b>':(g==='new'?' &middot; Txn ID: nahi diya':''))+'</div>'
+   +(o.txnDup&&o.txnDup.length?'<div class="ad-dup" data-dup="1">&#9888; Ye Transaction ID '+esc(o.txnDup.join(', '))+' mein bhi use hui hai. Approve se pehle apne JazzCash/bank mein check karein.</div>':'')
    +(o.price?'<div class="ad-meta">Price jo customer ko dikhi: <b>'+esc(o.price)+'</b></div>':'')
    +(o.code?'<div><span class="ad-code">'+esc(o.code)+'</span></div>':'')+(o.hold?'<div><span class="ad-hold">HOLD: saboot mehfooz, purge nahi hoga</span></div>':'')+'</div></div><div class="ad-actions">';
   var rmsg='Assalam o Alaikum '+(o.name||'')+'! Aap ka CV Studio Pro order mil gaya hai lekin payment abhi tak nahi mili. Payment bhej kar screenshot yahan send kar dein, phir hum aap ka code/CV bhej denge. Shukriya!';
@@ -731,6 +733,7 @@ async function onListClick(e){
     else toast('err','Hold nahi badal saka.');
     return}
   if(act==='Cancelled'&&!confirm('Is order ko cancel karna hai?'))return;
+  if(act==='approve'){var ord=ORDERS.filter(function(x){return String(x.row)===String(row)})[0];if(ord&&ord.txnDup&&ord.txnDup.length&&!confirm('Dhyan: ye Transaction ID '+ord.txnDup.join(', ')+' mein bhi use hui hai. Kya aap ne apne JazzCash/bank mein payment check kar li hai? Approve karna hai?'))return}
   var old=b.textContent;b.disabled=true;b.textContent='Wait...';
   var r;
   if(act==='approve')r=await api({action:'approveOrder',rowIndex:row});

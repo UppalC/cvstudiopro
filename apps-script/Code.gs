@@ -345,8 +345,8 @@ function cleanSettingValue(key, raw) {
     return { ok: true, value: d };
   }
   if (key === 'email') {
-    v = v.trim();
-    if (!/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(v) || v.length > 120) return { ok: false, error: 'bad_email' };
+    v = cleanEmail(v);
+    if (!v) return { ok: false, error: 'bad_email' };
     return { ok: true, value: v };
   }
   if (key === 'show_prices' || key === 'offer_enabled' || key === 'free_trial_mode') {
@@ -387,7 +387,7 @@ function cleanSettingValue(key, raw) {
 function saveSiteSettings(values, password) {
   if (!values || typeof values !== 'object') return { valid: false, error: 'bad_values' };
   const check = verifyOwnerPassword(password);
-  if (!check.valid) return { valid: false, error: check.error === 'locked' ? 'locked' : 'wrong_password' };
+  if (!check.valid) return { valid: false, error: check.error || 'wrong_password' };
   const allowed = PUBLIC_KEYS.concat(QR_KEYS);
   const clean = {};
   const keys = Object.keys(values);
@@ -438,6 +438,27 @@ function updateSetting(key, value) {
 /* ---------------- orders ---------------- */
 
 /** Trim, limit length, and stop spreadsheet formulas (=, @, or +/- followed by a non-number). */
+/** Batch 92: only normal ASCII emails. A value like =IMPORTDATA("...@b.co") used to pass and could become a Sheet formula. */
+function cleanEmail(v) {
+  v = String(v === undefined || v === null ? '' : v).trim();
+  if (v.length > 120) return '';
+  return /^[A-Za-z0-9][A-Za-z0-9._%+\-]*@[A-Za-z0-9](?:[A-Za-z0-9\-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9\-]*[A-Za-z0-9])?)*\.[A-Za-z]{2,}$/.test(v) ? v : '';
+}
+
+/** Same Transaction ID typed twice? Compare ignoring case, spaces and dashes; ignore very short values. */
+function txnKey(t) { const k = String(t || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); return k.length >= 4 ? k : ''; }
+
+function sameTxnOrders(sheet, txn, exceptRow) {
+  const key = txnKey(txn);
+  if (!key) return [];
+  const last = sheet.getLastRow();
+  if (last < 2) return [];
+  const col = sheet.getRange(2, 11, last - 1, 1).getValues();
+  const out = [];
+  for (let i = 0; i < col.length; i++) { if (txnKey(col[i][0]) === key && (i + 2) !== exceptRow) out.push(orderNumber(i + 2)); }
+  return out;
+}
+
 function cleanCell(v, max) {
   let s = String(v === undefined || v === null ? '' : v).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').trim();
   if (s.length > max) s = s.slice(0, max);
@@ -453,8 +474,7 @@ function submitOrder(body) {
   const cache = CacheService.getScriptCache();
   const name = cleanCell(body.name, 100);
   const whatsapp = cleanCell(body.whatsapp, 30);
-  let email = String(body.email || '').trim().slice(0, 120);
-  if (!/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(email)) email = '';
+  const email = cleanEmail(body.email);
   if (!name || !whatsapp) return { valid: false, error: 'missing_fields' };
   const phoneDigits = whatsapp.replace(/\D/g, '');
   if (phoneDigits.length < 7 || phoneDigits.length > 15) return { valid: false, error: 'bad_phone' };
@@ -470,19 +490,21 @@ function submitOrder(body) {
   cache.put(phoneKey, String(phoneCount + 1), PHONE_WINDOW_SECONDS);
   cache.put(hourKey, String(count + 1), 3600);
   cache.put(dupKey, '1', 600);
-  const txn = String(body.txn || '').replace(/[^A-Za-z0-9 _\/.-]/g, '').trim().slice(0, 40);
+  const txn = String(body.txn || '').replace(/[^A-Za-z0-9 _\/.-]/g, '').replace(/^[\s\-.\/_]+/, '').trim().slice(0, 40);
   let orderNo = '';
+  let dupTxn = [];
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
     const priceShown = priceSnapshot();
+    dupTxn = sameTxnOrders(sheet, txn, 0);
     sheet.appendRow([new Date(), name, whatsapp, email, cleanCell(body.template, 20), cleanCell(body.note, 300), 'Pending', '', '', '', txn, priceShown, '']);
     orderNo = orderNumber(sheet.getLastRow());
-    audit(orderNo, 'ORDER_CREATED', 'template=' + cleanCell(body.template, 20) + '; txn=' + (txn || 'none') + '; price shown: ' + priceShown + '; email given: ' + (email ? 'yes' : 'no') + '; policy ' + POLICY_VERSION);
+    audit(orderNo, 'ORDER_CREATED', 'template=' + cleanCell(body.template, 20) + '; txn=' + (txn || 'none') + '; price shown: ' + priceShown + '; email given: ' + (email ? 'yes' : 'no') + (dupTxn.length ? '; WARNING txn also used in ' + dupTxn.join(', ') : '') + '; policy ' + POLICY_VERSION);
   } finally { lock.releaseLock(); }
   cache.put(dupKey, orderNo, 600);
   try {
-    if (MailApp.getRemainingDailyQuota() >= 5) MailApp.sendEmail(Session.getEffectiveUser().getEmail(), 'New CV Studio Order ' + orderNo, 'New order ' + orderNo + ' from ' + name + ' - ' + (email || whatsapp) + (txn ? '\nTransaction ID: ' + txn : '\nNo transaction ID given yet.'));
+    if (MailApp.getRemainingDailyQuota() >= 5) MailApp.sendEmail(Session.getEffectiveUser().getEmail(), 'New CV Studio Order ' + orderNo, 'New order ' + orderNo + ' from ' + name + ' - ' + (email || whatsapp) + (txn ? '\nTransaction ID: ' + txn : '\nNo transaction ID given yet.') + (dupTxn.length ? '\nWARNING: this Transaction ID was already used in ' + dupTxn.join(', ') + '. Check your own JazzCash/bank account before approving.' : ''));
   } catch (e) { Logger.log('owner notification failed: ' + e); }
   /* Batch 90: the customer confirmation goes to an address a stranger typed, so it is limited: one per address per 6 hours,
      only plain letters in the name, and never when the daily email quota is nearly used up (that quota is for access codes). */
@@ -509,12 +531,14 @@ function getOrders() {
   const tz = Session.getScriptTimeZone();
   const data = sheet.getDataRange().getValues();
   const orders = [];
+  const byTxn = {};
+  for (let i = 1; i < data.length; i++) { const k = txnKey(data[i][10]); if (k && data[i][0]) (byTxn[k] = byTxn[k] || []).push(orderNumber(i + 1)); }
   for (let i = 1; i < data.length; i++) {
     if (!data[i][0]) continue;
     const ts = data[i][0] instanceof Date ? Utilities.formatDate(data[i][0], tz, "yyyy-MM-dd'T'HH:mm:ss") : String(data[i][0]);
     const up = data[i][8] instanceof Date ? Utilities.formatDate(data[i][8], tz, "yyyy-MM-dd'T'HH:mm:ss") : String(data[i][8] || '');
     const rem = data[i][9] instanceof Date ? Utilities.formatDate(data[i][9], tz, "yyyy-MM-dd'T'HH:mm:ss") : String(data[i][9] || '');
-    orders.push({ row: i + 1, timestamp: ts, name: data[i][1], whatsapp: data[i][2], email: data[i][3], template: data[i][4], note: data[i][5], status: data[i][6], code: data[i][7], updated: up, reminded: rem, txn: String(data[i][10] || ''), price: String(data[i][11] || ''), hold: String(data[i][12] || '') === 'HOLD', orderNo: orderNumber(i + 1) });
+    orders.push({ row: i + 1, timestamp: ts, name: data[i][1], whatsapp: data[i][2], email: data[i][3], template: data[i][4], note: data[i][5], status: data[i][6], code: data[i][7], updated: up, reminded: rem, txn: String(data[i][10] || ''), price: String(data[i][11] || ''), hold: String(data[i][12] || '') === 'HOLD', orderNo: orderNumber(i + 1), txnDup: (byTxn[txnKey(data[i][10])] || []).filter(function (n) { return n !== orderNumber(i + 1); }) });
   }
   return { valid: true, orders: orders, statuses: STATUSES, codesLeft: countFreeCodes() };
 }
@@ -826,7 +850,7 @@ function sendCodeEmail(email, code) {
 function updateOrderEmail(rowIndex, email) {
   rowIndex = Number(rowIndex);
   email = String(email || '').trim();
-  if (email !== '' && (email.length > 120 || !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(email))) return { valid: false, error: 'bad_email' };
+  if (email !== '' && !cleanEmail(email)) return { valid: false, error: 'bad_email' };
   const sheet = SpreadsheetApp.openById(SHEET_ID).getSheetByName(ORDERS_TAB);
   if (!sheet) return { valid: false, error: 'no_orders_tab' };
   if (!(rowIndex >= 2) || rowIndex > sheet.getLastRow()) return { valid: false, error: 'bad_row' };
