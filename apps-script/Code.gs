@@ -517,7 +517,7 @@ function submitOrder(body) {
       MailApp.sendEmail({
         to: email,
         subject: 'We received your CV Studio Pro order ' + orderNo,
-        body: 'Assalam o Alaikum ' + safeName + ',\n\nThank you for your order. Your order number is ' + orderNo + '.\n' + ps.price + ps.pay + ps.wa + '\nAfter paying, send the payment screenshot together with your order number (' + orderNo + '). We will confirm your payment and email your unlock code. Confirmation is done manually, so it is not instant.\n\nIf you did not place this order, please ignore this email.\n\nCV Studio Pro',
+        body: 'Assalam o Alaikum ' + safeName + ',\n\nThank you for your order. Your order number is ' + orderNo + '.\n' + ps.price + ps.pay + ps.wa + '\nAfter paying, send the payment screenshot together with your order number (' + orderNo + '). We will confirm your payment and email your unlock code. Confirmation is done manually, so it is not instant.\n\nIf you did not place this order, please ignore this email.\n' + SPAM_TIP + '\nCV Studio Pro',
         name: 'CV Studio Pro'
       });
     } catch (e) { Logger.log('customer confirmation failed: ' + e); }
@@ -756,6 +756,11 @@ function paymentSummaryText() {
 }
 
 /** Owner: remind a customer with a Pending order to pay. via='whatsapp' only records that a WhatsApp reminder was sent. */
+/** Letters only, max 3 words: safe to put in a greeting. */
+function plainName(n) { return String(n || '').replace(/[^\p{L}\p{M} '\-]/gu, '').split(/\s+/).filter(Boolean).slice(0, 3).join(' ').slice(0, 30) || 'there'; }
+
+const SPAM_TIP = '\nTip: if this email was in your Spam folder, please tap "Not spam" so our next email (with your unlock code) reaches your inbox.\n';
+
 function sendReminder(rowIndex, via) {
   rowIndex = Number(rowIndex);
   const sheet = SpreadsheetApp.openById(SHEET_ID).getSheetByName(ORDERS_TAB);
@@ -768,13 +773,14 @@ function sendReminder(rowIndex, via) {
   if (last instanceof Date && (Date.now() - last.getTime()) < REMINDER_COOLDOWN_HOURS * 3600 * 1000) return { valid: false, error: 'too_soon' };
   const email = String(sheet.getRange(rowIndex, 4).getValue() || '').trim();
   if (!email) return { valid: false, error: 'no_email' };
-  const name = String(sheet.getRange(rowIndex, 2).getValue() || '').slice(0, 60);
+  const name = plainName(sheet.getRange(rowIndex, 2).getValue());
   const ps = paymentSummaryText();
+  const no = orderNumber(rowIndex);
   try {
     MailApp.sendEmail({
       to: email,
-      subject: 'Reminder: complete your CV Studio Pro order',
-      body: 'Assalam o Alaikum ' + name + ',\n\nWe received your CV Studio Pro order, but we have not yet received the payment.' + ps.price + ps.pay + ps.wa + '\nAfter paying, please send the payment screenshot together with your order number. We will then confirm it and email your unlock code.\n\nIf you have already paid or no longer need the order, please ignore this email.\n\nThank you,\nCV Studio Pro',
+      subject: 'Your CV Studio Pro order ' + no,
+      body: 'Assalam o Alaikum ' + name + ',\n\nThis is a friendly note about your CV Studio Pro order ' + no + '. We have not received your payment screenshot yet.\n' + ps.price + ps.wa + '\nPlease reply to this email, or send the screenshot on WhatsApp with your order number (' + no + '). The payment details are the ones shown when you placed the order; if you need them again, just message us.\n\nIf you have already paid or no longer need the order, please ignore this email.\n' + SPAM_TIP + '\nThank you,\nCV Studio Pro',
       name: 'CV Studio Pro'
     });
   } catch (e) {

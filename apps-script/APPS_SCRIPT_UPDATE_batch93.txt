@@ -1,0 +1,32 @@
+BATCH 93 - PAYMENT REMINDER EMAIL: LESS LIKELY TO GO TO SPAM (Apps Script)
+=========================================================================
+Only apps-script/Code.gs changed (plus tests). You must update Apps Script.
+
+BEFORE YOU START: copy line 26 (const SHEET_ID = '...') into your phone Notes.
+
+STEPS
+1. Sheet > Extensions > Apps Script.
+2. Select all in Code.gs, delete, paste the whole new apps-script/Code.gs from this batch.
+3. Line 26: put your real SHEET_ID back. Click Save.
+4. Deploy > Manage deployments > pencil icon (the deployment your website uses, ID starts AKfycbwR0RepX)
+   > Version: New version > Deploy. Do NOT make a new deployment.
+5. In Admin, send a reminder to your own second email address. Check Inbox/Spam.
+
+WHAT CHANGED
+- Subject was "Reminder: complete your CV Studio Pro order"; now "Your CV Studio Pro order CV-1002".
+- The reminder no longer contains payment account numbers or "Payment details" (customers already saw them when they
+  ordered). It says "just message us" if they need them again. Price and your WhatsApp number stay.
+- The greeting uses the customer's name as plain letters only (no links).
+- Both the order-confirmation email and the reminder now end with a tip: "if this was in Spam, tap Not spam".
+
+HONEST LIMITS
+ - Nobody can promise inbox delivery. Spam filters (Gmail, Yahoo, Outlook) decide per receiver. Emails sent from a
+   personal Gmail account to people who never wrote to you before often start in Spam. These changes lower the chance,
+   they do not remove it.
+ - The unlock-code email is the important one. If a customer says they did not receive it, first ask them to check Spam,
+   and use the "WhatsApp par code bhejein" button in Admin: WhatsApp is your reliable channel.
+
+WHAT YOU CAN DO (no code)
+ - Send the first WhatsApp message yourself; customers who reply to your email or save your number get your later emails in Inbox.
+ - When a customer finds your email in Spam, ask them to tap "Not spam" and add your Gmail to their contacts.
+ - Do not send reminders in bulk and do not repeat them (the system already waits before a second reminder).

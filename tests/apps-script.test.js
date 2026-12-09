@@ -244,3 +244,22 @@ test('transaction ID cannot start with a formula-like sign',()=>{
  const e=env();e.call(ORD('01',{txn:'-1-1+2'}));
  assert.equal(e.tabs.Orders.rows[1][10],'1-12','the + is dropped, then the leading - is dropped');
 });
+
+test('reminder email (Batch 93): neutral subject with order number, no account numbers, safe name, spam tip, WhatsApp kept',()=>{
+ const e=env();const tok=e.call({action:'verifyOwner',password:PW}).token;
+ e.call({action:'saveSiteSettings',token:tok,password:PW,values:{pay1_name:'JazzCash',pay1_number:'03001112223',pay1_title:'Ali Khan'}});
+ const o=e.call(ORD('01',{name:'Click http://evil.example NOW <b>win</b> big prize',email:'cust@x.com'}));
+ e.mails.length=0;
+ const r=e.call({action:'sendReminder',token:tok,rowIndex:2});assert.equal(r.valid,true);assert.equal(r.emailed,true);
+ const m=e.mails.find(x=>x[0]&&x[0].to==='cust@x.com')[0];
+ assert.equal(m.subject,'Your CV Studio Pro order '+o.orderNo);
+ assert.ok(!/reminder|urgent|payment/i.test(m.subject),'subject has no spam-style words');
+ assert.ok(!/03001112223|JazzCash|Payment details/.test(m.body),'no account numbers in the reminder');
+ assert.match(m.body,/WhatsApp/);assert.match(m.body,/923001234567/);assert.match(m.body,/Not spam/);assert.match(m.body,/just message us/);
+ const greet=m.body.split('\n')[0];assert.ok(!/[.:\/<>]/.test(greet.replace(/,$/,'')),'greeting is plain letters: '+greet);
+ assert.equal(m.name,'CV Studio Pro');
+});
+test('order confirmation email also carries the Not-spam tip',()=>{
+ const e=env();e.call(ORD('01',{email:'cust@x.com'}));
+ const m=e.mails.find(x=>x[0]&&x[0].to==='cust@x.com')[0];assert.match(m.body,/Not spam/);assert.match(m.body,/Spam folder/);
+});
