@@ -468,6 +468,52 @@ function cleanCell(v, max) {
 
 function orderNumber(row) { return 'CV-' + (1000 + Number(row)); }
 
+/* Batch 95: Cloudflare Turnstile (captcha) on the online order form.
+   The SECRET key lives only in Script Properties (name: TURNSTILE_SECRET), never in the repo or the website.
+   No secret saved = the check is skipped (the old limits still apply). Cloudflare unreachable or secret wrong = the order is
+   accepted anyway (a real customer must not be blocked by a captcha problem) and the owner is warned once a day. */
+const TURNSTILE_VERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
+function checkTurnstile(token) {
+  const secret = PropertiesService.getScriptProperties().getProperty('TURNSTILE_SECRET');
+  if (!secret) return 'skip';
+  token = String(token || '');
+  if (!token || token.length > 2048) return 'missing';
+  try {
+    const res = UrlFetchApp.fetch(TURNSTILE_VERIFY_URL, { method: 'post', payload: { secret: secret, response: token }, muteHttpExceptions: true });
+    if (res.getResponseCode() >= 500) { Logger.log('turnstile: Cloudflare answered HTTP ' + res.getResponseCode()); return 'unreachable'; }
+    let j = null;
+    try { j = JSON.parse(res.getContentText()); } catch (e) { return 'unreachable'; }
+    if (j && j.success === true) return 'ok';
+    const codes = (j && j['error-codes']) || [];
+    if (codes.indexOf('invalid-input-secret') >= 0 || codes.indexOf('missing-input-secret') >= 0) { turnstileProblem('the secret key saved in Script Properties was refused by Cloudflare'); return 'unreachable'; }
+    return 'failed';
+  } catch (e) {
+    Logger.log('turnstile: could not reach Cloudflare: ' + e);
+    turnstileProblem('Apps Script could not reach Cloudflare (' + String(e).slice(0, 120) + ')');
+    return 'unreachable';
+  }
+}
+function turnstileProblem(why) {
+  try {
+    const cache = CacheService.getScriptCache();
+    if (cache.get('ts_warned')) return;
+    cache.put('ts_warned', '1', 86400);
+    if (MailApp.getRemainingDailyQuota() >= 5) MailApp.sendEmail(Session.getEffectiveUser().getEmail(), 'CV Studio Pro: captcha check is not working', 'Orders are still being accepted, but the captcha check is switched off for now because ' + why + '.\nRun testTurnstile in Apps Script to see the details, or ask your developer.');
+  } catch (e) { Logger.log('turnstile warning failed: ' + e); }
+}
+/* Run this by hand in the Apps Script editor (select testTurnstile > Run > View > Logs). It sends a fake token. */
+function testTurnstile() {
+  const secret = PropertiesService.getScriptProperties().getProperty('TURNSTILE_SECRET');
+  if (!secret) { Logger.log('TURNSTILE_SECRET is NOT saved in Script Properties yet. Captcha check is OFF.'); return; }
+  const res = UrlFetchApp.fetch(TURNSTILE_VERIFY_URL, { method: 'post', payload: { secret: secret, response: 'test' }, muteHttpExceptions: true });
+  let j = null;
+  try { j = JSON.parse(res.getContentText()); } catch (e) {}
+  const codes = (j && j['error-codes']) || [];
+  if (codes.indexOf('invalid-input-secret') >= 0 || codes.indexOf('missing-input-secret') >= 0) Logger.log('PROBLEM: Cloudflare refused the secret key. Copy the key again from the Cloudflare Turnstile widget.');
+  else if (codes.indexOf('invalid-input-response') >= 0) Logger.log('GOOD: Apps Script can reach Cloudflare and the secret key is accepted.');
+  else Logger.log('UNCLEAR answer from Cloudflare (HTTP ' + res.getResponseCode() + '): ' + res.getContentText().slice(0, 300));
+}
+
 function submitOrder(body) {
   const sheet = SpreadsheetApp.openById(SHEET_ID).getSheetByName(ORDERS_TAB);
   if (!sheet) return { valid: false, error: 'no_orders_tab' };
@@ -484,6 +530,9 @@ function submitOrder(body) {
   const dupKey = 'dup_' + phoneDigits + '_' + String(body.template || '').slice(0, 5);
   const dupHit = cache.get(dupKey);
   if (dupHit) return dupHit === '1' ? { valid: true, duplicate: true } : { valid: true, duplicate: true, orderNo: dupHit }; // same order again: give back the same order number
+  const ts = checkTurnstile(body.turnstile); // a bot that skips the captcha stops here, before it uses up any limit
+  if (ts === 'missing') return { valid: false, error: 'captcha_missing' };
+  if (ts === 'failed') return { valid: false, error: 'captcha_failed' };
   const phoneKey = 'phone_' + phoneDigits;
   const phoneCount = Number(cache.get(phoneKey) || 0);
   if (phoneCount >= MAX_ORDERS_PER_PHONE) return { valid: false, error: 'busy' };

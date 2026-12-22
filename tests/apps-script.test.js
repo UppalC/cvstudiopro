@@ -15,7 +15,7 @@ function sheetOf(rows){
  return s;
 }
 function env(){
- const mails=[],cache={},props={},sleeps=[];let quota=100;
+ const mails=[],cache={},props={},sleeps=[],fetches=[];let quota=100,fetchImpl=()=>{throw new Error('no network in test')};
  const tabs={Codes:sheetOf([['code','used','note','date'],['CVPRO-AAAAAAAA',false,'',''],['CVPRO-BBBBBBBB',true,'','']]),
   OwnerLogin:sheetOf([['pw'],['Strong-Pass-1234']]),Settings:sheetOf([['key','value'],['whatsapp','923001234567'],['email','a@b.com']]),Orders:sheetOf([['ts','name','wa','email','tpl','note','status','code','upd','rem','txn']])};
  const ctx={SpreadsheetApp:{openById:()=>({getSheetByName:n=>tabs[n]||null,insertSheet:n=>{tabs[n]=sheetOf([]);return tabs[n]}})},
@@ -23,6 +23,7 @@ function env(){
   LockService:{getScriptLock:()=>({waitLock(){},releaseLock(){}})},
   PropertiesService:{getScriptProperties:()=>({getProperty:k=>props[k]||null,setProperty:(k,v)=>{props[k]=v},deleteProperty:k=>{delete props[k]}})},
   MailApp:{sendEmail:(...a)=>mails.push(a),getRemainingDailyQuota:()=>quota},
+  UrlFetchApp:{fetch:(u,o)=>{fetches.push([u,o]);return fetchImpl(u,o)}},
   Session:{getEffectiveUser:()=>({getEmail:()=>'owner@example.com'}),getScriptTimeZone:()=>'UTC'},
   Utilities:{sleep:ms=>sleeps.push(ms),newBlob:(d,m,n)=>({data:d,mime:m,name:n}),getUuid:()=>crypto.randomUUID(),DigestAlgorithm:{SHA_256:'sha256'},Charset:{UTF_8:'utf8'},
    computeDigest:(a,s)=>Array.from(crypto.createHash('sha256').update(s,'utf8').digest()).map(b=>b>127?b-256:b),formatDate:d=>d.toISOString().replace(/\.\d+Z$/,'')},
@@ -31,7 +32,7 @@ function env(){
  vm.createContext(ctx);vm.runInContext(SRC,ctx);
  const call=body=>JSON.parse(ctx.doPost({postData:{contents:JSON.stringify(body)}}).text);
  const mkDate=ms=>vm.runInContext('new Date('+ms+')',ctx); /* Date from the same realm as Code.gs */
- return {ctx,tabs,mails,call,cache,mkDate,props,sleeps,setQuota:q=>{quota=q}};
+ return {ctx,tabs,mails,call,cache,mkDate,props,sleeps,fetches,setFetch:f=>{fetchImpl=f},setQuota:q=>{quota=q}};
 }
 const PW='Strong-Pass-1234';
 test('owner can log in; wrong password is rejected',()=>{
@@ -200,7 +201,7 @@ test('server errors are logged without the request body',()=>{
  const out=JSON.parse(e.ctx.doPost({postData:{contents:'{"action":"submitOrder","name":"Secret Person"'}}).text);
  assert.equal(out.error,'server_error');assert.ok(logs.some(l=>/doPost error/.test(l)));assert.ok(!logs.join('|').includes('Secret Person'));
 });
-test('phone-alert (ntfy) code is gone from Code.gs',()=>{assert.ok(!/ntfy|UrlFetchApp/i.test(SRC))});
+test('phone-alert (ntfy) code is gone from Code.gs; the only outside address is Cloudflare Turnstile',()=>{assert.ok(!/ntfy/i.test(SRC));const urls=SRC.match(/https?:\/\/[^'"\s)]+/g)||[];assert.ok(urls.every(u=>/challenges\.cloudflare\.com|www\.w3|schemas|wa\.me|script\.google|docs\.google|sheets|github|uppalc/i.test(u)),urls.join(' '))});
 
 const login92=e=>e.call({action:'verifyOwner',password:PW}).token;
 test('email: formula-style and odd emails are refused, normal ones accepted (Batch 92)',()=>{
@@ -262,4 +263,53 @@ test('reminder email (Batch 93): neutral subject with order number, no account n
 test('order confirmation email also carries the Not-spam tip',()=>{
  const e=env();e.call(ORD('01',{email:'cust@x.com'}));
  const m=e.mails.find(x=>x[0]&&x[0].to==='cust@x.com')[0];assert.match(m.body,/Not spam/);assert.match(m.body,/Spam folder/);
+});
+
+/* ---- Batch 95: Cloudflare Turnstile on the order form ---- */
+const CF=(obj,code)=>()=>({getResponseCode:()=>code||200,getContentText:()=>JSON.stringify(obj)});
+const ORDER={action:'submitOrder',name:'Ali Khan',whatsapp:'+92 300 1234567',email:'ali@example.com',template:'t1',txn:'',note:'x'};
+test('Turnstile: no secret saved = check skipped, order accepted, no call to Cloudflare',()=>{
+ const e=env();const r=e.call(ORDER);assert.equal(r.valid,true);assert.equal(e.fetches.length,0);
+});
+test('Turnstile: secret saved but no token = refused, no order row, no limit used',()=>{
+ const e=env();e.props.TURNSTILE_SECRET='s3cret';const rows=e.tabs.Orders.rows.length;
+ const r=e.call(ORDER);assert.equal(r.valid,false);assert.equal(r.error,'captcha_missing');
+ assert.equal(e.tabs.Orders.rows.length,rows);assert.equal(e.cache.orders_hour,undefined);assert.equal(e.fetches.length,0);
+ assert.equal(e.call({...ORDER,turnstile:'x'.repeat(2049)}).error,'captcha_missing','absurdly long token is refused without calling Cloudflare');
+});
+test('Turnstile: good token is sent with the secret, order accepted',()=>{
+ const e=env();e.props.TURNSTILE_SECRET='s3cret';e.setFetch(CF({success:true}));
+ const r=e.call({...ORDER,turnstile:'tok123'});assert.equal(r.valid,true);assert.ok(r.orderNo);
+ assert.equal(e.fetches.length,1);assert.equal(e.fetches[0][0],'https://challenges.cloudflare.com/turnstile/v0/siteverify');
+ assert.equal(e.fetches[0][1].payload.secret,'s3cret');assert.equal(e.fetches[0][1].payload.response,'tok123');
+ assert.ok(!JSON.stringify(r).includes('s3cret'),'secret never leaves the server');
+});
+test('Turnstile: Cloudflare says no (bad or used token) = refused and nothing saved',()=>{
+ const e=env();e.props.TURNSTILE_SECRET='s3cret';e.setFetch(CF({success:false,'error-codes':['timeout-or-duplicate']}));
+ const rows=e.tabs.Orders.rows.length;const r=e.call({...ORDER,turnstile:'old'});
+ assert.equal(r.error,'captcha_failed');assert.equal(e.tabs.Orders.rows.length,rows);assert.equal(e.mails.length,0);
+});
+test('Turnstile: Cloudflare unreachable / HTTP 500 / wrong secret = real customer is NOT blocked, owner warned once',()=>{
+ let e=env();e.props.TURNSTILE_SECRET='s3cret';e.setFetch(()=>{throw new Error('boom')});
+ assert.equal(e.call({...ORDER,turnstile:'t'}).valid,true);
+ assert.equal(e.mails.filter(m=>/captcha check is not working/.test(m[1])).length,1);
+ e.call({...ORDER,whatsapp:'+92 311 7654321',turnstile:'t'});
+ assert.equal(e.mails.filter(m=>/captcha check is not working/.test(m[1])).length,1,'only one warning per day');
+ e=env();e.props.TURNSTILE_SECRET='s3cret';e.setFetch(CF({},500));assert.equal(e.call({...ORDER,turnstile:'t'}).valid,true);
+ e=env();e.props.TURNSTILE_SECRET='bad';e.setFetch(CF({success:false,'error-codes':['invalid-input-secret']}));
+ assert.equal(e.call({...ORDER,turnstile:'t'}).valid,true);
+ assert.equal(e.mails.filter(m=>/captcha check is not working/.test(m[1])).length,1);
+});
+test('Turnstile: bad phone is still refused first; testTurnstile reports clearly',()=>{
+ const e=env();e.props.TURNSTILE_SECRET='s3cret';assert.equal(e.call({...ORDER,whatsapp:'12'}).error,'bad_phone');
+ const logs=[];e.ctx.Logger.log=m=>logs.push(m);
+ e.setFetch(CF({success:false,'error-codes':['invalid-input-response']}));e.ctx.testTurnstile();assert.match(logs.pop(),/^GOOD/);
+ e.setFetch(CF({success:false,'error-codes':['invalid-input-secret']}));e.ctx.testTurnstile();assert.match(logs.pop(),/^PROBLEM/);
+ delete e.props.TURNSTILE_SECRET;e.ctx.testTurnstile();assert.match(logs.pop(),/NOT saved/);
+});
+test('Turnstile: site key in the page is the public one and no secret-looking value is in the website files',()=>{
+ const app=fs.readFileSync(path.join(__dirname,'..','js','app.js'),'utf8');
+ assert.match(app,/TURNSTILE_SITEKEY='0x4AAAAAAG8Jy-LxtzQIgYg2'/);
+ assert.ok(!/TURNSTILE_SECRET|0x4AAAAAA[\w-]{20,}.*secret/i.test(app));
+ assert.match(app,/challenges\.cloudflare\.com\/turnstile\/v0\/api\.js\?render=explicit/);
 });

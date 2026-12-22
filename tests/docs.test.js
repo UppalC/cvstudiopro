@@ -48,7 +48,9 @@ test('claims window and record keeping are stated consistently (30 days, 36 mont
   assert.ok(/within 30 days of the date we email your access code/.test(r) && /does not take away any right you have under the law/.test(r));
   assert.ok(/up to 36 months/.test(p) && /transaction record without your name/.test(p) && !/up to 12 months/.test(p));
   assert.ok(/must be reported within 30 days/.test(t));
-  for (const s of [r, p, t]) assert.ok(s.includes('Last updated: 30 November 2026'));
+  for (const s of [r, t]) assert.ok(s.includes('Last updated: 30 November 2026'));
+  assert.ok(p.includes('Last updated: 22 December 2026') && /Cloudflare Turnstile/.test(p), 'privacy page: new date and Turnstile mentioned (Batch 95)');
+  assert.ok(/Cloudflare Turnstile/.test(read('cookies.html')));
   const code = fs.readFileSync(path.join(root, 'apps-script/Code.gs'), 'utf8');
   assert.ok(/CLAIM_DAYS = 30/.test(code) && /RETENTION_MONTHS = 36/.test(code), 'Code.gs uses the same numbers as the public pages');
 });

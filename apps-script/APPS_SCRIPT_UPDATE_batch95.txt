@@ -1,0 +1,51 @@
+BATCH 95 - CAPTCHA (CLOUDFLARE TURNSTILE) ON THE ONLINE ORDER FORM
+===================================================================
+Changed: apps-script/Code.gs (you MUST update Apps Script), plus website files (upload to GitHub).
+
+ORDER OF WORK (important): do GitHub FIRST or Apps Script FIRST - both are safe in any order, because:
+ - Apps Script without the secret key saved = captcha check is OFF (old behaviour).
+ - Website with captcha but old Apps Script = the extra token is simply ignored.
+So nothing breaks in between. The captcha only becomes active when you save the secret key (step 6).
+
+BEFORE YOU START: copy line 26 (const SHEET_ID = '...') into your phone Notes.
+
+STEPS
+1. Upload the batch files to GitHub (drag into the repo root, Commit changes).
+2. Sheet > Extensions > Apps Script.
+3. Select all in Code.gs, delete, paste the whole new apps-script/Code.gs.
+4. Line 26: put your real SHEET_ID back. Click Save.
+5. Deploy > Manage deployments > pencil icon (the deployment starting AKfycbwR0RepX) > Version: New version > Deploy.
+   Do NOT create a new deployment.
+6. Save the SECRET key (this is the only place it goes):
+   - In Apps Script, left side, click the gear icon "Project Settings".
+   - Scroll to "Script Properties" > "Edit script properties" > "Add script property".
+   - Property: TURNSTILE_SECRET     Value: (paste the Secret key from the Cloudflare Turnstile widget)
+   - Click "Save script properties".
+   Never put this key in GitHub, in chat, or in any website file.
+7. Check it works: at the top, choose the function "testTurnstile" in the dropdown next to Run > click Run.
+   If Google asks for permission ("external service"), click Review permissions > choose your account > Advanced > Go to project > Allow.
+   Then View > Logs (or "Execution log") and read the line:
+     GOOD: ...        = Apps Script can reach Cloudflare and the key is accepted. Continue.
+     PROBLEM: ...     = key was copied wrongly. Copy it again from Cloudflare and redo step 6.
+     UNCLEAR / error  = send me a screenshot. The captcha stays harmless meanwhile (orders are still accepted).
+8. Real test: open the website (wait ~1 minute for GitHub), builder > choose a premium template > Download > go to the
+   order step. A small "Cloudflare" box should appear above the order buttons. Place one test order online.
+   It should reach your Orders sheet. Then also test once from a private/incognito window.
+
+WHAT IT DOES
+ - The captcha script loads from Cloudflare only when the customer opens the order step.
+ - The server checks the token with Cloudflare before it creates an order. No token / wrong token = no order.
+ - If Cloudflare cannot be reached or the secret is wrong, real customers are NOT blocked: the order is accepted anyway,
+   and you get ONE warning email per day ("captcha check is not working").
+ - If a customer's ad blocker stops the captcha, the form tells them to use "Send Order on WhatsApp" instead.
+ - Privacy Policy and Cookie Policy now mention Cloudflare Turnstile.
+
+HONEST LIMITS
+ - Not tested against the real Cloudflare from my side (my sandbox cannot reach it). Code is tested with a fake Cloudflare
+   in 7 unit tests and 17 browser tests. Step 7 and 8 are the real test.
+ - A captcha stops most bots, not a person who types fake orders by hand. The old limits still guard that (40 orders per hour,
+   3 per phone per 6 hours).
+ - Widget hostname must be uppalc.github.io. If you move to your own domain later, add it in the Cloudflare widget settings.
+
+TO TURN THE CAPTCHA OFF AGAIN: Project Settings > Script Properties > delete TURNSTILE_SECRET > Save.
+IF THE SECRET LEAKS: Cloudflare > Turnstile > your widget > create a new secret key, then redo step 6.
