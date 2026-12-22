@@ -67,6 +67,12 @@ try:
   ok(any('security check did not pass' in m for m in msgs),'captcha_failed shows a clear message: '+str(msgs))
   ok(pg.evaluate("document.getElementById('submitOrderBtn').textContent")=='Submit Order Online' and not pg.evaluate("document.getElementById('submitOrderBtn').disabled"),'button works again after a captcha failure (not locked)')
   ok(not errs,'no JS errors '+';'.join(errs)[:120]);cx.close()
+  # Batch 97: very narrow phones (320px) get the compact widget so it does not stick out; normal phones keep the normal one
+  for w,want in [(320,'compact'),(360,'normal'),(390,'normal')]:
+    cx=br.new_context(viewport={'width':w,'height':700});pg=cx.new_page();setup(pg,'ok',[],[{'valid':True}]);pg.goto(U);pg.wait_for_selector('#builderApp .nav',timeout=8000)
+    pg.evaluate("state.form.name='Ali';state.form.phone='+92 300 1234567';openOrder();orderStep(2)");pg.wait_for_selector('#fakeTsWidget',timeout=5000)
+    ok(pg.evaluate("__ts.opts.size")==want,f'{w}px wide phone: captcha size is {want}')
+    cx.close()
   # 3) Cloudflare blocked (ad blocker): no hang, request still goes out, server decides
   msgs=[];bodies=[];reply=[{'valid':False,'error':'captcha_missing'}]
   cx=br.new_context(viewport={'width':390,'height':800});pg=cx.new_page();errs=[];pg.on('pageerror',lambda e:errs.append(str(e)))
