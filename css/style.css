@@ -1335,3 +1335,8 @@ body[data-ts-bold="1"] .cvpage .cv-title{font-weight:800!important}
 .vh{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);clip-path:inset(50%);white-space:nowrap;border:0}
 .tsbox{margin:10px 0;min-height:0}
 .txnbox input[readonly]{background:#eef2f7;color:#64748b;cursor:not-allowed}
+.pay-pane.done #orderFormWrap{display:none}
+.orderok .ordline{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:6px 0 10px}
+.orderok .ordsteps li{margin-bottom:10px}
+.orderok .btn.big{display:block;width:100%;text-align:center;font-size:17px;padding:14px 16px}
+.orderok .ordcode{margin:12px 0 0;text-align:center}
